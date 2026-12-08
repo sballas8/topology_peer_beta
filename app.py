@@ -14,7 +14,7 @@ import hashlib
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parent
-COURSE = ROOT / "course"
+COURSE = Path(os.environ.get("ANNA_COURSE_DIR", str(ROOT / "course")))
 DB = COURSE / "conversations" / "beta_conversations.db"
 SCHEMA = COURSE / "conversations" / "schema.sql"
 
