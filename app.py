@@ -291,10 +291,26 @@ if AUTH_MODE == "tester_codes" and "student_id" not in st.session_state:
     st.stop()
 
 
-# Temporary instructor identity diagnostic
-if AUTH_MODE == "oidc" and st.user.is_logged_in:
-    st.write("Object ID:", st.user.get("oid"))
-    st.write("Tenant ID:", st.user.get("tid"))
+# ---------- Instructor authorization ----------
+
+def is_instructor():
+    if AUTH_MODE != "oidc" or not st.user.is_logged_in:
+        return False
+
+    expected_oid = setting("ANNA_INSTRUCTOR_OID", "")
+    expected_tid = setting("ANNA_INSTRUCTOR_TID", "")
+
+    if not expected_oid or not expected_tid:
+        return False
+
+    return (
+        st.user.get("oid") == expected_oid
+        and st.user.get("tid") == expected_tid
+    )
+
+
+if is_instructor():
+    st.success("Instructor access enabled.")
 
 def ensure_student():
     storage.ensure_student(st.session_state.student_id, now())
