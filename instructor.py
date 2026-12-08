@@ -124,6 +124,15 @@ def render_homework_editor(course_dir, is_instructor):
         return
 
     assignments = {p.name: load_json(p) for p in files}
+    assignments = dict(
+        sorted(
+            assignments.items(),
+            key=lambda item: (
+                item[1].get("week", 1),
+                item[1]["title"].casefold(),
+            ),
+        )
+    )
 
     selected = st.selectbox(
         "Select assignment",
@@ -197,6 +206,32 @@ def render_homework_editor(course_dir, is_instructor):
 
             st.caption("Student preview")
             st.markdown(problem["statement"])
+            
+            up_col, down_col = st.columns(2)
+
+            with up_col:
+                if st.button(
+                    "↑ Move up",
+                    key=f"{pkey}_up",
+                    disabled=(i == 0),
+                ):
+                    hw["problems"][i - 1], hw["problems"][i] = (
+                        hw["problems"][i],
+                        hw["problems"][i - 1],
+                    )
+                    st.rerun()
+
+            with down_col:
+                if st.button(
+                    "↓ Move down",
+                    key=f"{pkey}_down",
+                    disabled=(i == len(hw["problems"]) - 1),
+                ):
+                    hw["problems"][i], hw["problems"][i + 1] = (
+                        hw["problems"][i + 1],
+                        hw["problems"][i],
+                    )
+                    st.rerun()
 
             @st.dialog("Remove homework problem?")
             def confirm_remove():

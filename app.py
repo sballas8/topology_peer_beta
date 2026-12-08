@@ -92,6 +92,12 @@ course = load_json(COURSE / "course.json")
 tutor_prompt = (COURSE / "prompts" / "tutor_prompt2.txt").read_text(encoding="utf-8")
 homeworks = [load_json(p) for p in sorted((COURSE / "homework").glob("*.json"))]
 homeworks = [h for h in homeworks if h.get("available", True)]
+homeworks.sort(
+    key=lambda h: (
+        h.get("week", 1),
+        h["title"].casefold(),
+    )
+)
 activity_files = [load_json(p) for p in sorted((COURSE / "activities").glob("*.json"))]
 activities = [item for week in activity_files for item in week.get("items", [])]
 
