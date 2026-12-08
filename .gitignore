@@ -19,3 +19,6 @@ venv/
 
 # Streamlit local configuration
 .streamlit/secrets.toml
+
+.venv312/
+app.py.backup.*

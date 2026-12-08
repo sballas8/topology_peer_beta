@@ -290,6 +290,10 @@ if AUTH_MODE == "tester_codes" and "student_id" not in st.session_state:
             st.rerun()
     st.stop()
 
+# Temporary instructor identity diagnostic
+if AUTH_MODE == "oidc" and st.user.is_logged_in:
+    st.write("Available identity claims:", list(st.user.to_dict().keys()))
+
 def ensure_student():
     storage.ensure_student(st.session_state.student_id, now())
 
