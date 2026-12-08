@@ -310,7 +310,21 @@ def is_instructor():
 
 
 if is_instructor():
-    st.success("Instructor access enabled.")
+    from instructor import render_instructor_dashboard
+
+    interface = st.sidebar.radio(
+        "Interface",
+        ["Student View", "Instructor Dashboard"],
+        key="instructor_interface",
+    )
+
+    if interface == "Instructor Dashboard":
+        render_instructor_dashboard(is_instructor)
+
+        if st.sidebar.button("Sign out"):
+            st.logout()
+
+        st.stop()
 
 def ensure_student():
     storage.ensure_student(st.session_state.student_id, now())
