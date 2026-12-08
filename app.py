@@ -319,7 +319,7 @@ if is_instructor():
     )
 
     if interface == "Instructor Dashboard":
-        render_instructor_dashboard(is_instructor)
+        render_instructor_dashboard(is_instructor, COURSE)
 
         if st.sidebar.button("Sign out"):
             st.logout()
