@@ -55,6 +55,68 @@ def render_homework_editor(course_dir, is_instructor):
     st.subheader("Homework Management")
 
     homework_dir = course_dir / "homework"
+    homework_dir.mkdir(parents=True, exist_ok=True)
+
+    @st.dialog("Create homework assignment")
+    def create_homework():
+        title = st.text_input("Assignment title")
+
+        week = st.number_input(
+            "Week",
+            min_value=1,
+            value=1,
+            step=1,
+        )
+
+        st.caption(
+            "New assignments are unpublished by default."
+        )
+
+        cancel_col, create_col = st.columns(2)
+
+        with cancel_col:
+            if st.button("Cancel"):
+                st.rerun()
+
+        with create_col:
+            if st.button("Create assignment", type="primary"):
+                if not is_instructor():
+                    st.stop()
+
+                if not title.strip():
+                    st.error("Please enter an assignment title.")
+                    return
+
+                assignment_id = "hw_" + uuid.uuid4().hex[:12]
+
+                data = {
+                    "id": assignment_id,
+                    "title": title.strip(),
+                    "available": False,
+                    "week": int(week),
+                    "problems": [
+                        {
+                            "id": "p_" + uuid.uuid4().hex[:12],
+                            "number": 1,
+                            "title": "New problem",
+                            "statement": "",
+                        }
+                    ],
+                }
+
+                path = homework_dir / f"{assignment_id}.json"
+
+                try:
+                    save_json(path, data)
+                except OSError as exc:
+                    st.error(f"Unable to create assignment: {exc}")
+                    return
+
+                st.rerun()
+
+    if st.button("Create new homework assignment"):
+        create_homework()
+
     files = sorted(homework_dir.glob("*.json"))
 
     if not files:
