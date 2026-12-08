@@ -136,12 +136,39 @@ def render_homework_editor(course_dir, is_instructor):
             st.caption("Student preview")
             st.markdown(problem["statement"])
 
+            @st.dialog("Remove homework problem?")
+            def confirm_remove():
+                st.warning(
+                    f"Are you sure you want to remove "
+                    f"Problem {i + 1}: {problem['title']}?"
+                )
+
+                cancel_col, confirm_col = st.columns(2)
+
+                with cancel_col:
+                    if st.button(
+                        "Cancel",
+                        key=f"{pkey}_cancel_remove",
+                    ):
+                        st.rerun()
+
+                with confirm_col:
+                    if st.button(
+                        "Yes, remove problem",
+                        type="primary",
+                        key=f"{pkey}_confirm_remove",
+                    ):
+                        if not is_instructor():
+                            st.stop()
+
+                        hw["problems"].pop(i)
+                        st.rerun()
+
             if st.button(
                 "Remove problem",
                 key=f"{pkey}_remove",
             ):
-                hw["problems"].pop(i)
-                st.rerun()
+                confirm_remove()
 
     if st.button("Add problem", key=f"{prefix}_add"):
         hw["problems"].append({
