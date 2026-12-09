@@ -56,6 +56,11 @@ INPUT_USD_PER_M = setting(
 CACHED_INPUT_USD_PER_M = setting(
     "CACHED_INPUT_USD_PER_M", 0.80 if PROVIDER == "bedrock" else 0.40, float
 )
+CACHE_WRITE_USD_PER_M = setting(
+    "CACHE_WRITE_USD_PER_M",
+    INPUT_USD_PER_M,
+    float,
+)
 OUTPUT_USD_PER_M = setting(
     "OUTPUT_USD_PER_M", 3.20 if PROVIDER == "bedrock" else 20.0, float
 )
@@ -609,22 +614,62 @@ def check_usage_limits(cid):
 def record_usage(response, cid, request_kind):
     if PROVIDER == "bedrock":
         usage = response.get("usage", {})
-        print(
-            "ANNA_CACHE_TEST",
-            json.dumps(usage),
-            flush=True,
+
+        uncached = int(
+            usage.get("inputTokens", 0) or 0
         )
-        input_tokens = int(usage.get("inputTokens", 0) or 0)
-        output_tokens = int(usage.get("outputTokens", 0) or 0)
-        cached = int(usage.get("cacheReadInputTokens", 0) or 0)
+        output_tokens = int(
+            usage.get("outputTokens", 0) or 0
+        )
+        cached = int(
+            usage.get("cacheReadInputTokens", 0) or 0
+        )
+        cache_write = int(
+            usage.get("cacheWriteInputTokens", 0) or 0
+        )
+
+        input_tokens = uncached + cached + cache_write
+
     else:
         usage = getattr(response, "usage", None)
-        input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
-        output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
-        details = getattr(usage, "input_tokens_details", None)
-        cached = int(getattr(details, "cached_tokens", 0) or 0) if details else 0
-    uncached = max(0, input_tokens - cached)
-    cost = (uncached * INPUT_USD_PER_M + cached * CACHED_INPUT_USD_PER_M + output_tokens * OUTPUT_USD_PER_M) / 1_000_000
+
+        input_tokens = int(
+            getattr(usage, "input_tokens", 0) or 0
+        )
+        output_tokens = int(
+            getattr(usage, "output_tokens", 0) or 0
+        )
+
+        details = getattr(
+            usage, "input_tokens_details", None
+        )
+
+        cached = int(
+            getattr(details, "cached_tokens", 0) or 0
+        ) if details else 0
+
+        uncached = max(0, input_tokens - cached)
+        cache_write = 0
+
+    cost = (
+        uncached * INPUT_USD_PER_M
+        + cached * CACHED_INPUT_USD_PER_M
+        + cache_write * CACHE_WRITE_USD_PER_M
+        + output_tokens * OUTPUT_USD_PER_M
+    ) / 1_000_000
+
+    print(
+        "ANNA_USAGE",
+        json.dumps({
+            "input_tokens": input_tokens,
+            "uncached_tokens": uncached,
+            "cache_read_tokens": cached,
+            "cache_write_tokens": cache_write,
+            "output_tokens": output_tokens,
+            "estimated_cost_usd": cost,
+        }),
+        flush=True,
+    )
     storage.record_usage(
         usage_id="usage_" + uuid.uuid4().hex,
         student_id=st.session_state.student_id,
