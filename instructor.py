@@ -825,6 +825,210 @@ def render_course_settings(course_dir, is_instructor):
     if st.session_state.pop("prompt_saved", False):
         st.success("General tutor prompt saved successfully.")
 
+def render_course_knowledge(course_dir, is_instructor):
+    if not is_instructor():
+        st.stop()
+
+    st.subheader("Course Knowledge")
+
+    knowledge_dir = course_dir / "knowledge"
+    knowledge_dir.mkdir(parents=True, exist_ok=True)
+
+    course_path = course_dir / "course.json"
+    course_data = load_json(course_path)
+
+    # Current course week
+    current_week = int(course_data.get("current_week", 0))
+
+    selected_week = st.number_input(
+        "Current course week",
+        min_value=0,
+        max_value=15,
+        value=current_week,
+        step=1,
+        help=(
+            "ANNA receives general course knowledge and "
+            "all weekly knowledge through this week. "
+            "Week 0 includes only general knowledge."
+        ),
+        key="knowledge_current_week",
+    )
+
+    if st.button(
+        "Update current week",
+        disabled=(selected_week == current_week),
+    ):
+        if not is_instructor():
+            st.stop()
+
+        try:
+            updated_course = load_json(course_path)
+            updated_course["current_week"] = int(selected_week)
+            save_json(course_path, updated_course)
+            st.rerun()
+
+        except OSError as exc:
+            st.error(f"Unable to update course week: {exc}")
+
+    st.caption(
+        f"Active course knowledge: general knowledge "
+        f"and weeks 1–{current_week}."
+        if current_week > 0
+        else "Active course knowledge: general knowledge only."
+    )
+
+    st.divider()
+
+    # Knowledge document selection
+    documents = {
+        "General course knowledge": "general.txt",
+    }
+
+    for week in range(1, 16):
+        documents[f"Week {week}"] = f"week_{week:02d}.txt"
+
+    selected = st.selectbox(
+        "Select knowledge document",
+        list(documents),
+        key="knowledge_document_selector",
+    )
+
+    filename = documents[selected]
+    path = knowledge_dir / filename
+
+    editor_key = f"knowledge_editor_{filename}"
+
+    if editor_key not in st.session_state:
+        original = path.read_bytes() if path.exists() else None
+
+        st.session_state[editor_key] = {
+            "text": original.decode("utf-8") if original else "",
+            "original": original,
+            "revision": uuid.uuid4().hex,
+        }
+
+    editor = st.session_state[editor_key]
+    prefix = editor_key + "_" + editor["revision"]
+
+    if filename == "general.txt":
+        st.caption("Always included in ANNA's course knowledge.")
+    elif int(filename[5:7]) <= current_week:
+        st.caption("Included in ANNA's active course knowledge.")
+    else:
+        st.caption("Future material — not yet supplied to ANNA.")
+
+    editor["text"] = st.text_area(
+        "Mathematical course knowledge",
+        value=editor["text"],
+        height=500,
+        key=f"{prefix}_text",
+        help=(
+            "Include definitions, theorems, notation, "
+            "mathematical conventions, and course-specific "
+            "expectations."
+        ),
+    )
+
+    changed = (
+        editor["text"].encode("utf-8")
+        != (editor["original"] or b"")
+    )
+
+    st.caption(
+        f"{len(editor['text']):,} characters · "
+        f"{len(editor['text'].split()):,} words"
+    )
+
+    if changed:
+        st.warning("You have unsaved changes.")
+
+    with st.expander("Formatted document preview"):
+        st.markdown(editor["text"])
+
+    save_col, discard_col = st.columns(2)
+
+    with save_col:
+        if st.button(
+            "Save knowledge",
+            type="primary",
+            disabled=not changed,
+            key=f"{prefix}_save",
+        ):
+            if not is_instructor():
+                st.stop()
+
+            disk_content = (
+                path.read_bytes() if path.exists() else None
+            )
+
+            if disk_content != editor["original"]:
+                st.error(
+                    "The document has changed on disk. "
+                    "Discard your edits and reload."
+                )
+            else:
+                try:
+                    save_text(path, editor["text"])
+                    editor["original"] = path.read_bytes()
+                    st.session_state["knowledge_saved"] = True
+                    st.rerun()
+
+                except OSError as exc:
+                    st.error(f"Unable to save knowledge: {exc}")
+
+    with discard_col:
+        if st.button(
+            "Discard unsaved changes",
+            disabled=not changed,
+            key=f"{prefix}_discard",
+        ):
+            del st.session_state[editor_key]
+            st.rerun()
+
+    if st.session_state.pop("knowledge_saved", False):
+        st.success("Course knowledge saved successfully.")
+
+    st.divider()
+
+    # Cumulative knowledge preview
+    active_documents = [
+        ("General course knowledge", "general.txt")
+    ]
+
+    for week in range(1, current_week + 1):
+        active_documents.append(
+            (f"Week {week}", f"week_{week:02d}.txt")
+        )
+
+    sections = []
+
+    for title, name in active_documents:
+        document_path = knowledge_dir / name
+
+        if document_path.exists():
+            content = document_path.read_text(
+                encoding="utf-8"
+            ).strip()
+
+            if content:
+                sections.append(f"## {title}\n\n{content}")
+
+    cumulative = "\n\n".join(sections)
+
+    st.markdown("### Cumulative course knowledge")
+
+    st.caption(
+        f"{len(sections)} nonempty active documents · "
+        f"{len(cumulative):,} characters · "
+        f"{len(cumulative.split()):,} words"
+    )
+
+    with st.expander("Preview cumulative knowledge"):
+        if cumulative:
+            st.markdown(cumulative)
+        else:
+            st.info("No active course knowledge has been added.")
+
 def render_instructor_dashboard(is_instructor, course_dir):
     if not is_instructor():
         st.error("Instructor authorization required.")
@@ -835,17 +1039,23 @@ def render_instructor_dashboard(is_instructor, course_dir):
     st.title("ANNA — Instructor Dashboard")
     st.caption("Course management")
 
-    homework, activities, settings = st.tabs([
-        "Homework",
-        "Guided Conversations",
-        "Course Settings",
-    ])
+    homework, activities, knowledge, settings = st.tabs(
+        [
+            "Homework",
+            "Guided Conversations",
+            "Course Knowledge",
+            "Course Settings",
+        ]
+    )
 
     with homework:
         render_homework_editor(course_dir, is_instructor)
 
     with activities:
         render_activity_editor(course_dir, is_instructor)
+        
+    with knowledge:
+        render_course_knowledge(course_dir, is_instructor)
 
     with settings:
         render_course_settings(course_dir, is_instructor)
