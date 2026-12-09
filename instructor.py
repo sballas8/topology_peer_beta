@@ -7,6 +7,10 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import io
+import stat
+import zipfile
+
 import streamlit as st
 
 
@@ -1134,6 +1138,148 @@ def render_course_knowledge(course_dir, is_instructor):
         else:
             st.info("No active course knowledge has been added.")
 
+def render_course_export(course_dir, is_instructor):
+    if not is_instructor():
+        st.stop()
+
+    st.divider()
+    st.subheader("Course Content Export")
+
+    st.write(
+        "Download a ZIP archive of all saved course content, "
+        "including unpublished assignments, guided conversations, "
+        "tutor instructions, and future course knowledge."
+    )
+
+    include_backups = st.checkbox(
+        "Include historical file backups",
+        value=False,
+        key="export_include_backups",
+    )
+
+    st.caption(
+        "Student data, authentication credentials, "
+        "and server configuration are not included. "
+        "Unsaved edits are not included."
+    )
+
+    if st.button(
+        "Prepare course export",
+        key="prepare_course_export",
+    ):
+        if not is_instructor():
+            st.stop()
+
+        try:
+            files = []
+
+            course_path = course_dir / "course.json"
+
+            if course_path.is_file() and not course_path.is_symlink():
+                files.append(course_path)
+
+            allowed_directories = {
+                "homework": ".json",
+                "activities": ".json",
+                "prompts": ".txt",
+                "knowledge": ".txt",
+            }
+
+            for directory, suffix in allowed_directories.items():
+                folder = course_dir / directory
+
+                if not folder.is_dir() or folder.is_symlink():
+                    continue
+
+                folders = [folder]
+
+                if include_backups:
+                    backup_folder = folder / "backups"
+
+                    if (
+                        backup_folder.is_dir()
+                        and not backup_folder.is_symlink()
+                    ):
+                        folders.append(backup_folder)
+
+                for source in folders:
+                    for path in sorted(source.glob(f"*{suffix}")):
+                        if stat.S_ISREG(path.lstat().st_mode):
+                            files.append(path)
+
+            if include_backups:
+                backup_folder = course_dir / "backups"
+
+                if (
+                    backup_folder.is_dir()
+                    and not backup_folder.is_symlink()
+                ):
+                    for path in sorted(
+                        backup_folder.glob("course_*.json")
+                    ):
+                        if stat.S_ISREG(path.lstat().st_mode):
+                            files.append(path)
+
+            buffer = io.BytesIO()
+
+            with zipfile.ZipFile(
+                buffer,
+                mode="w",
+                compression=zipfile.ZIP_DEFLATED,
+            ) as archive:
+                for path in files:
+                    relative_path = path.relative_to(course_dir)
+
+                    archive.writestr(
+                        f"course/{relative_path.as_posix()}",
+                        path.read_bytes(),
+                    )
+
+            timestamp = datetime.now(timezone.utc).strftime(
+                "%Y%m%d-%H%M%S"
+            )
+
+            st.session_state["course_export"] = {
+                "data": buffer.getvalue(),
+                "filename": f"anna_course_{timestamp}.zip",
+                "file_count": len(files),
+                "include_backups": include_backups,
+                "created": timestamp,
+            }
+
+        except OSError as exc:
+            st.session_state.pop("course_export", None)
+            st.error(f"Unable to prepare course export: {exc}")
+
+    export = st.session_state.get("course_export")
+
+    if export:
+        if export["include_backups"] != include_backups:
+            st.info(
+                "Export options have changed. "
+                "Prepare a new export before downloading."
+            )
+        else:
+            st.success(
+                f"Export prepared: {export['file_count']} files "
+                f"({len(export['data']) / 1024:.1f} KB)."
+            )
+
+            st.download_button(
+                "Download course archive",
+                data=export["data"],
+                file_name=export["filename"],
+                mime="application/zip",
+                type="primary",
+                key="download_course_export",
+            )
+
+            st.caption(
+                "This archive contains the saved content at "
+                "the time it was prepared. Prepare a new export "
+                "after making further course changes."
+            )
+
 def render_instructor_dashboard(is_instructor, course_dir):
     if not is_instructor():
         st.error("Instructor authorization required.")
@@ -1164,3 +1310,4 @@ def render_instructor_dashboard(is_instructor, course_dir):
 
     with settings:
         render_course_settings(course_dir, is_instructor)
+        render_course_export(course_dir, is_instructor)
