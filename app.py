@@ -139,7 +139,7 @@ activities = [
     if item.get("available", True)
 ]
 
-storage = SessionStorage
+storage = SessionStorage()
 
 try:
     usage_storage = UsageStorage(ANNA_USAGE_DB)
