@@ -373,6 +373,64 @@ def render_activity_editor(course_dir, is_instructor):
     st.subheader("Guided Conversation Management")
 
     activity_dir = course_dir / "activities"
+    activity_dir.mkdir(parents=True, exist_ok=True)
+
+    @st.dialog("Create new week")
+    def create_week():
+        existing_weeks = {
+            load_json(p)["week"]
+            for p in activity_dir.glob("*.json")
+        }
+
+        next_week = max(existing_weeks, default=0) + 1
+
+        week_number = st.number_input(
+            "Week number",
+            min_value=1,
+            value=next_week,
+            step=1,
+        )
+
+        cancel_col, create_col = st.columns(2)
+
+        with cancel_col:
+            if st.button("Cancel"):
+                st.rerun()
+
+        with create_col:
+            if st.button("Create week", type="primary"):
+                if not is_instructor():
+                    st.stop()
+
+                week_number = int(week_number)
+
+                if week_number in existing_weeks:
+                    st.error("This week already exists.")
+                    return
+
+                path = activity_dir / f"week_{week_number:02d}.json"
+
+                if path.exists():
+                    st.error("This file already exists.")
+                    return
+
+                data = {
+                    "week": week_number,
+                    "title": f"Week {week_number} conversations",
+                    "items": [],
+                }
+
+                try:
+                    save_json(path, data)
+                except OSError as exc:
+                    st.error(f"Unable to create week: {exc}")
+                    return
+
+                st.rerun()
+
+    if st.button("Create new week"):
+        create_week()
+
     files = sorted(activity_dir.glob("*.json"))
 
     if not files:
@@ -516,6 +574,28 @@ def render_activity_editor(course_dir, is_instructor):
                     )
                     st.rerun()
 
+    if not week["items"]:
+        st.info("There are no conversations in this week yet.")
+
+    if st.button(
+        "Add conversation",
+        key=f"{prefix}_add",
+    ):
+        if not is_instructor():
+            st.stop()
+
+        week["items"].append({
+            "id": "activity_" + uuid.uuid4().hex[:12],
+            "title": "New conversation",
+            "available": False,
+            "statement": "",
+            "initial_prompt": "",
+            "tutor_instructions": "",
+            "deliverable": "",
+        })
+
+        st.rerun()
+    
     st.divider()
 
     save_col, discard_col = st.columns(2)
