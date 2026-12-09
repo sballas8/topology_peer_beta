@@ -207,6 +207,43 @@ def render_homework_editor(course_dir, is_instructor):
             st.caption("Student preview")
             st.markdown(problem["statement"])
             
+            st.divider()
+            st.markdown("**Instructor-only tutoring material**")
+
+            problem["tutor_instructions"] = st.text_area(
+                "Tutor instructions (optional)",
+                value=problem.get("tutor_instructions", ""),
+                height=150,
+                key=f"{pkey}_tutor_instructions",
+                help=(
+                    "Problem-specific pedagogical guidance, "
+                    "preferred hints, common misconceptions, "
+                    "and relevant mathematical results."
+                ),
+            )
+
+            problem["reference_solution"] = st.text_area(
+                "Reference solution (optional)",
+                value=problem.get("reference_solution", ""),
+                height=220,
+                key=f"{pkey}_reference_solution",
+                help=(
+                    "A mathematical solution for the tutor to "
+                    "consult when guiding the student."
+                ),
+            )
+
+            if problem["reference_solution"].strip():
+                st.caption("Reference solution preview")
+                st.markdown(problem["reference_solution"])
+
+            st.caption(
+                "These fields are not displayed in Student View, "
+                "but their contents are supplied to the AI tutor."
+            )
+
+            st.divider()
+            
             up_col, down_col = st.columns(2)
 
             with up_col:

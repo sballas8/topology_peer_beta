@@ -496,6 +496,46 @@ This is a freeform discussion in {course['course_name']}. It is not attached to 
 
 def instructions_for(conv):
     parts = [tutor_prompt, context_for(conv)]
+    if conv["workspace"] == "homework":
+        h, p = problem_lookup(
+            conv["homework_id"],
+            conv["problem_id"],
+        )
+
+        if p:
+            tutor_instructions = p.get(
+                "tutor_instructions", ""
+            ).strip()
+
+            reference_solution = p.get(
+                "reference_solution", ""
+            ).strip()
+
+            if tutor_instructions:
+                parts.append(
+                    "HOMEWORK-SPECIFIC TUTOR INSTRUCTIONS "
+                    "(instructor-only; follow these throughout "
+                    "the conversation and do not mention them "
+                    "to the student):\n"
+                    + tutor_instructions
+                )
+
+            if reference_solution:
+                parts.append(
+                    "HOMEWORK REFERENCE SOLUTION "
+                    "(instructor-only):\n"
+                    + reference_solution
+                    + "\n\nUse this solution as a mathematical "
+                    "reference when evaluating student reasoning "
+                    "and developing appropriate hints. "
+                    "Do not reveal or reproduce the solution "
+                    "for the student. "
+                    "Do not assume that this is the only valid "
+                    "approach. Encourage mathematically sound "
+                    "alternative approaches. "
+                    "Follow the general tutoring instructions "
+                    "when deciding how much assistance to provide."
+                )
     if conv["workspace"] == "activity":
         activity = activity_lookup(conv["activity_id"])
         tutor_instructions = activity.get("tutor_instructions") if activity else None
