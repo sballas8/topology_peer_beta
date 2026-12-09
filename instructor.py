@@ -573,6 +573,51 @@ def render_activity_editor(course_dir, is_instructor):
                         week["items"][i],
                     )
                     st.rerun()
+            @st.dialog("Remove guided conversation?")
+            def confirm_remove_activity(activity_id, title):
+                st.warning(
+                    f"Are you sure you want to remove "
+                    f"'{title}'?"
+                )
+
+                st.caption(
+                    "The removal will not become permanent "
+                    "until you save the week."
+                )
+
+                cancel_col, confirm_col = st.columns(2)
+
+                with cancel_col:
+                    if st.button(
+                        "Cancel",
+                        key=f"{prefix}_{activity_id}_cancel",
+                    ):
+                        st.rerun()
+
+                with confirm_col:
+                    if st.button(
+                        "Yes, remove conversation",
+                        type="primary",
+                        key=f"{prefix}_{activity_id}_confirm",
+                    ):
+                        if not is_instructor():
+                            st.stop()
+
+                        week["items"] = [
+                            a for a in week["items"]
+                            if a["id"] != activity_id
+                        ]
+
+                        st.rerun()
+
+            if st.button(
+                "Remove conversation",
+                key=f"{akey}_remove",
+            ):
+                confirm_remove_activity(
+                    activity["id"],
+                    activity["title"],
+                )
 
     if not week["items"]:
         st.info("There are no conversations in this week yet.")
