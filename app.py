@@ -514,8 +514,60 @@ Official conversation prompt:
 This is a freeform discussion in {course['course_name']}. It is not attached to an assigned homework problem.
 """
 
+def load_course_knowledge():
+    knowledge_dir = COURSE / "knowledge"
+    current_week = int(course.get("current_week", 0))
+
+    documents = [
+        ("General course knowledge", "general.txt")
+    ]
+
+    for week in range(1, current_week + 1):
+        documents.append(
+            (f"Week {week}", f"week_{week:02d}.txt")
+        )
+
+    sections = []
+
+    for title, filename in documents:
+        path = knowledge_dir / filename
+
+        if path.exists():
+            content = path.read_text(
+                encoding="utf-8"
+            ).strip()
+
+            if content:
+                sections.append(
+                    f"## {title}\n\n{content}"
+                )
+
+    if not sections:
+        return ""
+
+    return (
+        "COURSE KNOWLEDGE\n\n"
+        "The following material describes the mathematical "
+        "content, conventions, and progression of this course. "
+        "Use it to align your tutoring with the instructor's "
+        "presentation of the material. Prefer definitions, "
+        "notation, and results established in the course. "
+        "Do not assume students already know results that "
+        "have not yet been introduced. The absence of a topic "
+        "from this document does not necessarily mean it "
+        "has not been covered.\n\n"
+        + "\n\n".join(sections)
+    )
+
 def instructions_for(conv):
-    parts = [tutor_prompt, context_for(conv)]
+    parts = [tutor_prompt]
+
+    course_knowledge = load_course_knowledge()
+
+    if course_knowledge:
+        parts.append(course_knowledge)
+
+    parts.append(context_for(conv))
     if conv["workspace"] == "homework":
         h, p = problem_lookup(
             conv["homework_id"],
