@@ -373,7 +373,15 @@ if is_instructor():
     )
 
     if interface == "Instructor Dashboard":
-        render_instructor_dashboard(is_instructor, COURSE)
+        render_instructor_dashboard(
+            is_instructor=is_instructor,
+            course_dir=COURSE,
+            usage_storage=usage_storage,
+            budget_usd=COURSE_BUDGET_USD,
+            input_rate=INPUT_USD_PER_M,
+            cache_read_rate=CACHED_INPUT_USD_PER_M,
+            cache_write_rate=CACHE_WRITE_USD_PER_M,
+        )
 
         if st.sidebar.button("Sign out"):
             st.logout()

@@ -13,6 +13,8 @@ import zipfile
 
 import streamlit as st
 
+from instructor_usage import render_usage_dashboard
+
 
 def load_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -1280,7 +1282,16 @@ def render_course_export(course_dir, is_instructor):
                 "after making further course changes."
             )
 
-def render_instructor_dashboard(is_instructor, course_dir):
+
+def render_instructor_dashboard(
+    is_instructor,
+    course_dir,
+    usage_storage,
+    budget_usd,
+    input_rate,
+    cache_read_rate,
+    cache_write_rate,
+):
     if not is_instructor():
         st.error("Instructor authorization required.")
         st.stop()
@@ -1290,24 +1301,34 @@ def render_instructor_dashboard(is_instructor, course_dir):
     st.title("ANNA — Instructor Dashboard")
     st.caption("Course management")
 
-    homework, activities, knowledge, settings = st.tabs(
-        [
-            "Homework",
-            "Guided Conversations",
-            "Course Knowledge",
-            "Course Settings",
-        ]
-    )
+    homework, activities, knowledge, settings, usage = st.tabs([
+        "Homework",
+        "Guided Conversations",
+        "Course Knowledge",
+        "Course Settings",
+        "Usage & Budget",
+    ])
 
     with homework:
         render_homework_editor(course_dir, is_instructor)
 
     with activities:
         render_activity_editor(course_dir, is_instructor)
-        
+
     with knowledge:
         render_course_knowledge(course_dir, is_instructor)
 
     with settings:
         render_course_settings(course_dir, is_instructor)
         render_course_export(course_dir, is_instructor)
+
+    with usage:
+        render_usage_dashboard(
+            is_instructor=is_instructor,
+            usage_storage=usage_storage,
+            budget_usd=budget_usd,
+            input_rate=input_rate,
+            cache_read_rate=cache_read_rate,
+            cache_write_rate=cache_write_rate,
+        )
+
