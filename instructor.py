@@ -14,8 +14,7 @@ def load_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def save_json(path, data):
-    # Back up the existing file before replacing it.
+def save_text(path, content):
     backup_dir = path.parent / "backups"
     backup_dir.mkdir(exist_ok=True)
 
@@ -25,19 +24,18 @@ def save_json(path, data):
 
     if path.exists():
         backup_path = backup_dir / (
-            f"{path.stem}_{timestamp}.json"
+            f"{path.stem}_{timestamp}{path.suffix}"
         )
         backup_path.write_bytes(path.read_bytes())
 
-    # Write atomically so students never read a partial file.
     fd, temp_name = tempfile.mkstemp(
-        dir=path.parent, suffix=".tmp"
+        dir=path.parent,
+        suffix=".tmp",
     )
 
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-            f.write("\n")
+            f.write(content)
             f.flush()
             os.fsync(f.fileno())
 
@@ -47,6 +45,15 @@ def save_json(path, data):
         if os.path.exists(temp_name):
             os.unlink(temp_name)
 
+
+def save_json(path, data):
+    content = json.dumps(
+        data,
+        indent=2,
+        ensure_ascii=False,
+    ) + "\n"
+
+    save_text(path, content)
 
 def render_homework_editor(course_dir, is_instructor):
     if not is_instructor():
@@ -697,6 +704,126 @@ def render_activity_editor(course_dir, is_instructor):
         ):
             del st.session_state[editor_key]
             st.rerun()
+            
+def render_course_settings(course_dir, is_instructor):
+    if not is_instructor():
+        st.stop()
+
+    st.subheader("Course Settings")
+
+    st.markdown("### General tutoring instructions")
+
+    st.caption(
+        "These instructions govern ANNA's pedagogical "
+        "behavior across homework, guided conversations, "
+        "and freeform discussions."
+    )
+
+    path = course_dir / "prompts" / "tutor_prompt2.txt"
+
+    editor_key = "general_tutor_prompt_editor"
+
+    if editor_key not in st.session_state:
+        st.session_state[editor_key] = {
+            "text": path.read_text(encoding="utf-8"),
+            "original": path.read_bytes(),
+            "revision": uuid.uuid4().hex,
+        }
+
+    editor = st.session_state[editor_key]
+    prefix = editor_key + "_" + editor["revision"]
+
+    editor["text"] = st.text_area(
+        "General tutor prompt",
+        value=editor["text"],
+        height=650,
+        key=f"{prefix}_text",
+    )
+
+    changed = (
+        editor["text"].encode("utf-8")
+        != editor["original"]
+    )
+
+    st.caption(
+        f"{len(editor['text']):,} characters · "
+        f"{len(editor['text'].split()):,} words"
+    )
+
+    if changed:
+        st.warning("You have unsaved changes.")
+    else:
+        st.caption("No unsaved changes.")
+
+    with st.expander("Formatted prompt preview"):
+        st.markdown(editor["text"])
+
+    @st.dialog("Save general tutor prompt?")
+    def confirm_save():
+        st.warning(
+            "This change will affect subsequent tutoring "
+            "responses across the entire course."
+        )
+
+        st.caption(
+            "The previous prompt will be backed up automatically."
+        )
+
+        cancel_col, confirm_col = st.columns(2)
+
+        with cancel_col:
+            if st.button("Cancel"):
+                st.rerun()
+
+        with confirm_col:
+            if st.button("Yes, save prompt", type="primary"):
+                if not is_instructor():
+                    st.stop()
+
+                if not editor["text"].strip():
+                    st.error("The tutor prompt cannot be empty.")
+                    return
+
+                if path.read_bytes() != editor["original"]:
+                    st.error(
+                        "The prompt has changed on disk. "
+                        "Discard your edits and reload."
+                    )
+                    return
+
+                try:
+                    save_text(path, editor["text"])
+                    editor["original"] = path.read_bytes()
+
+                except OSError as exc:
+                    st.error(f"Unable to save prompt: {exc}")
+                    return
+
+                st.session_state["prompt_saved"] = True
+                st.rerun()
+
+    save_col, discard_col = st.columns(2)
+
+    with save_col:
+        if st.button(
+            "Save tutor prompt",
+            type="primary",
+            disabled=not changed,
+            key=f"{prefix}_save",
+        ):
+            confirm_save()
+
+    with discard_col:
+        if st.button(
+            "Discard unsaved changes",
+            disabled=not changed,
+            key=f"{prefix}_discard",
+        ):
+            del st.session_state[editor_key]
+            st.rerun()
+
+    if st.session_state.pop("prompt_saved", False):
+        st.success("General tutor prompt saved successfully.")
 
 def render_instructor_dashboard(is_instructor, course_dir):
     if not is_instructor():
@@ -721,5 +848,4 @@ def render_instructor_dashboard(is_instructor, course_dir):
         render_activity_editor(course_dir, is_instructor)
 
     with settings:
-        st.subheader("Course Settings")
-        st.info("Course settings editor coming soon.")
+        render_course_settings(course_dir, is_instructor)
