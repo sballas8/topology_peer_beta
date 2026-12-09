@@ -609,6 +609,11 @@ def check_usage_limits(cid):
 def record_usage(response, cid, request_kind):
     if PROVIDER == "bedrock":
         usage = response.get("usage", {})
+        print(
+            "ANNA_CACHE_TEST",
+            json.dumps(usage),
+            flush=True,
+        )
         input_tokens = int(usage.get("inputTokens", 0) or 0)
         output_tokens = int(usage.get("outputTokens", 0) or 0)
         cached = int(usage.get("cacheReadInputTokens", 0) or 0)
