@@ -366,7 +366,212 @@ def render_homework_editor(course_dir, is_instructor):
         ):
             del st.session_state[editor_key]
             st.rerun()
+def render_activity_editor(course_dir, is_instructor):
+    if not is_instructor():
+        st.stop()
 
+    st.subheader("Guided Conversation Management")
+
+    activity_dir = course_dir / "activities"
+    files = sorted(activity_dir.glob("*.json"))
+
+    if not files:
+        st.info("No guided conversations found.")
+        return
+
+    weeks = {p.name: load_json(p) for p in files}
+
+    weeks = dict(
+        sorted(
+            weeks.items(),
+            key=lambda item: item[1].get("week", 1),
+        )
+    )
+
+    selected = st.selectbox(
+        "Select week",
+        list(weeks),
+        format_func=lambda name: (
+            f"Week {weeks[name]['week']}"
+        ),
+        key="activity_week_selector",
+    )
+
+    path = activity_dir / selected
+    editor_key = f"activity_editor_{selected}"
+
+    if editor_key not in st.session_state:
+        st.session_state[editor_key] = {
+            "data": copy.deepcopy(weeks[selected]),
+            "original": path.read_bytes(),
+            "revision": uuid.uuid4().hex,
+        }
+
+    editor = st.session_state[editor_key]
+    week = editor["data"]
+    prefix = editor_key + "_" + editor["revision"]
+
+    st.caption(
+        "Changes become visible to students "
+        "only after saving the week."
+    )
+
+    for i, activity in enumerate(week["items"]):
+        akey = f"{prefix}_{activity['id']}"
+
+        status = (
+            "Published"
+            if activity.get("available", True)
+            else "Draft"
+        )
+
+        with st.expander(
+            f"{i + 1}. {activity['title']} — {status}"
+        ):
+            activity["title"] = st.text_input(
+                "Conversation title",
+                value=activity["title"],
+                key=f"{akey}_title",
+            )
+
+            activity["available"] = st.checkbox(
+                "Published — visible to students",
+                value=activity.get("available", True),
+                key=f"{akey}_available",
+            )
+
+            st.markdown("**Student-facing material**")
+
+            activity["statement"] = st.text_area(
+                "Conversation statement",
+                value=activity.get("statement", ""),
+                height=150,
+                key=f"{akey}_statement",
+            )
+
+            activity["deliverable"] = st.text_area(
+                "Expected deliverable",
+                value=activity.get("deliverable", ""),
+                height=150,
+                key=f"{akey}_deliverable",
+            )
+
+            st.caption("Student preview")
+            st.markdown(activity["statement"])
+
+            if activity["deliverable"].strip():
+                st.markdown("**Deliverable**")
+                st.markdown(activity["deliverable"])
+
+            st.divider()
+            st.markdown("**Instructor-only tutoring material**")
+
+            activity["initial_prompt"] = st.text_area(
+                "Initial tutor prompt",
+                value=activity.get("initial_prompt", ""),
+                height=180,
+                key=f"{akey}_initial_prompt",
+                help=(
+                    "Guidance for the opening message only. "
+                    "ANNA uses this to initiate the conversation."
+                ),
+            )
+
+            activity["tutor_instructions"] = st.text_area(
+                "Tutor instructions",
+                value=activity.get("tutor_instructions", ""),
+                height=250,
+                key=f"{akey}_tutor_instructions",
+                help=(
+                    "Pedagogical guidance that applies "
+                    "throughout the conversation."
+                ),
+            )
+
+            st.divider()
+
+            up_col, down_col = st.columns(2)
+
+            with up_col:
+                if st.button(
+                    "↑ Move up",
+                    key=f"{akey}_up",
+                    disabled=(i == 0),
+                ):
+                    week["items"][i - 1], week["items"][i] = (
+                        week["items"][i],
+                        week["items"][i - 1],
+                    )
+                    st.rerun()
+
+            with down_col:
+                if st.button(
+                    "↓ Move down",
+                    key=f"{akey}_down",
+                    disabled=(i == len(week["items"]) - 1),
+                ):
+                    week["items"][i], week["items"][i + 1] = (
+                        week["items"][i + 1],
+                        week["items"][i],
+                    )
+                    st.rerun()
+
+    st.divider()
+
+    save_col, discard_col = st.columns(2)
+
+    with save_col:
+        if st.button(
+            "Save week",
+            type="primary",
+            key=f"{prefix}_save",
+        ):
+            if not is_instructor():
+                st.stop()
+
+            if any(
+                not a["title"].strip()
+                for a in week["items"]
+            ):
+                st.error(
+                    "Every conversation needs a title."
+                )
+
+            elif any(
+                a.get("available", True)
+                and (
+                    not a["statement"].strip()
+                    or not a["initial_prompt"].strip()
+                )
+                for a in week["items"]
+            ):
+                st.error(
+                    "Published conversations need a statement "
+                    "and an initial tutor prompt."
+                )
+
+            elif path.read_bytes() != editor["original"]:
+                st.error(
+                    "The file has changed since you opened it. "
+                    "Discard your edits and reload before saving."
+                )
+
+            else:
+                try:
+                    save_json(path, week)
+                    editor["original"] = path.read_bytes()
+                    st.success("Week saved successfully.")
+
+                except OSError as exc:
+                    st.error(f"Unable to save week: {exc}")
+
+    with discard_col:
+        if st.button(
+            "Discard unsaved changes",
+            key=f"{prefix}_discard",
+        ):
+            del st.session_state[editor_key]
+            st.rerun()
 
 def render_instructor_dashboard(is_instructor, course_dir):
     if not is_instructor():
@@ -388,8 +593,7 @@ def render_instructor_dashboard(is_instructor, course_dir):
         render_homework_editor(course_dir, is_instructor)
 
     with activities:
-        st.subheader("Guided Conversations")
-        st.info("Conversation editor coming soon.")
+        render_activity_editor(course_dir, is_instructor)
 
     with settings:
         st.subheader("Course Settings")

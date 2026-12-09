@@ -99,7 +99,19 @@ homeworks.sort(
     )
 )
 activity_files = [load_json(p) for p in sorted((COURSE / "activities").glob("*.json"))]
-activities = [item for week in activity_files for item in week.get("items", [])]
+activity_files.sort(key=lambda week: week.get("week", 1))
+
+all_activities = [
+    item
+    for week in activity_files
+    for item in week.get("items", [])
+]
+
+activities = [
+    item
+    for item in all_activities
+    if item.get("available", True)
+]
 
 storage = SessionStorage()
 
@@ -468,7 +480,10 @@ def problem_lookup(homework_id, problem_id):
     return None, None
 
 def activity_lookup(activity_id):
-    return next((a for a in activities if a["id"] == activity_id), None)
+    return next(
+        (a for a in all_activities if a["id"] == activity_id),
+        None,
+    )
 
 def context_for(conv):
     if conv["workspace"] == "homework":
@@ -811,7 +826,17 @@ st.caption("Conversations are temporary and are not saved on the server. Downloa
 left, right = st.columns([1, 3], gap="large")
 
 with left:
-    mode = st.selectbox("Mode", ["Homework", "Conversations", "Freeform discussion"])
+    modes = []
+
+    if homeworks:
+        modes.append("Homework")
+
+    if activities:
+        modes.append("Conversations")
+
+    modes.append("Freeform discussion")
+
+    mode = st.selectbox("Mode", modes)
     workspace = mode
     selected_hw = selected_problem = selected_activity = None
 
