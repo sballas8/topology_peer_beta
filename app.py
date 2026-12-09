@@ -6,6 +6,7 @@ import streamlit as st
 from dotenv import load_dotenv
 from openai import OpenAI
 from session_storage import SessionStorage
+from usage_storage import UsageStorage
 
 from pathlib import Path
 from uuid import uuid4
@@ -50,6 +51,14 @@ OPENAI_TIMEOUT_SECONDS = setting("OPENAI_TIMEOUT_SECONDS", 45.0, float)
 BETA_BUDGET_USD = setting("BETA_BUDGET_USD", 25.0, float)
 # Current regular GPT-5.6 Sol promotional rates; configurable so pricing changes do not
 # require an application edit.
+COURSE_BUDGET_USD = setting(
+    "COURSE_BUDGET_USD", 300.0, float
+)
+
+ANNA_USAGE_DB = setting(
+    "ANNA_USAGE_DB",
+    str(ROOT / "usage.sqlite3"),
+)
 INPUT_USD_PER_M = setting(
     "INPUT_USD_PER_M", 0.80 if PROVIDER == "bedrock" else 4.0, float
 )
@@ -74,13 +83,25 @@ if PROVIDER == "openai":
     if not api_key:
         st.error("The beta server is missing its OpenAI API key.")
         st.stop()
-    client = OpenAI(api_key=api_key, timeout=OPENAI_TIMEOUT_SECONDS)
+    client = OpenAI(
+        api_key=api_key,
+        timeout=OPENAI_TIMEOUT_SECONDS,
+        max_retries=0,
+    )
 
 elif PROVIDER == "bedrock":
     import boto3
+    from botocore.config import Config
+
     client = boto3.client(
         "bedrock-runtime",
         region_name=setting("AWS_REGION", "us-east-1"),
+        config=Config(
+            retries={
+                "mode": "standard",
+                "total_max_attempts": 1,
+            }
+        ),
     )
 
 else:
@@ -118,7 +139,17 @@ activities = [
     if item.get("available", True)
 ]
 
-storage = SessionStorage()
+storage = SessionStorage
+
+try:
+    usage_storage = UsageStorage(ANNA_USAGE_DB)
+except Exception as exc:
+    print(
+        f"ANNA_USAGE_STORAGE_ERROR type={type(exc).__name__}",
+        flush=True,
+    )
+    st.error("The course usage accounting system is unavailable.")
+    st.stop()
 
 
 st.set_page_config(page_title=f"{APP_NAME}", layout="wide")
@@ -663,9 +694,35 @@ def check_usage_limits(cid):
         return False, "This thread has reached the length limit. Start a new conversation from Settings to continue."
     return True, None
 
-def record_usage(response, cid, request_kind):
+def estimate_reservation_cost(instructions, input_value):
+    input_bytes = (
+        len(instructions.encode("utf-8"))
+        + len(
+            json.dumps(
+                input_value,
+                ensure_ascii=False,
+            ).encode("utf-8")
+        )
+    )
+
+    estimated_input_tokens = input_bytes + 1024
+
+    max_input_rate = max(
+        INPUT_USD_PER_M,
+        CACHED_INPUT_USD_PER_M,
+        CACHE_WRITE_USD_PER_M,
+    )
+
+    return (
+        estimated_input_tokens * max_input_rate
+        + MAX_OUTPUT_TOKENS * OUTPUT_USD_PER_M
+    ) / 1_000_000
+
+def record_usage(response, cid, request_kind, request_id):
     if PROVIDER == "bedrock":
         usage = response.get("usage", {})
+        if "inputTokens" not in usage or "outputTokens" not in usage:
+            raise ValueError("Missing Bedrock usage information")
 
         uncached = int(
             usage.get("inputTokens", 0) or 0
@@ -684,6 +741,8 @@ def record_usage(response, cid, request_kind):
 
     else:
         usage = getattr(response, "usage", None)
+        if "inputTokens" not in usage or "outputTokens" not in usage:
+            raise ValueError("Missing Bedrock usage information")
 
         input_tokens = int(
             getattr(usage, "input_tokens", 0) or 0
@@ -709,6 +768,15 @@ def record_usage(response, cid, request_kind):
         + cache_write * CACHE_WRITE_USD_PER_M
         + output_tokens * OUTPUT_USD_PER_M
     ) / 1_000_000
+    
+    usage_storage.complete(
+        request_id=request_id,
+        estimated_cost_usd=cost,
+        uncached_tokens=uncached,
+        cache_read_tokens=cached,
+        cache_write_tokens=cache_write,
+        output_tokens=output_tokens,
+    )
 
     print(
         "ANNA_USAGE",
@@ -772,10 +840,37 @@ def openai_error_code(exc):
         return "billing_or_quota_exhausted"
     return None
 
+
 def call_tutor(*, cid, instructions, input_value, request_kind):
     allowed, message = check_usage_limits(cid)
+
     if not allowed:
         return None, message
+
+    # Reserve funds before contacting the model provider.
+    try:
+        reserved_cost = estimate_reservation_cost(
+            instructions, input_value
+        )
+
+        request_id, message = usage_storage.reserve(
+            budget_usd=COURSE_BUDGET_USD,
+            reserved_cost_usd=reserved_cost,
+            model_name=MODEL,
+            request_kind=request_kind,
+        )
+
+    except Exception as exc:
+        print(
+            f"ANNA_RESERVATION_ERROR type={type(exc).__name__}",
+            flush=True,
+        )
+        return None, "The course usage accounting system is unavailable."
+
+    if request_id is None:
+        return None, message
+
+    # Make the inference request and settle its actual cost.
     try:
         if PROVIDER == "bedrock":
             turns = (
@@ -799,11 +894,6 @@ def call_tutor(*, cid, instructions, input_value, request_kind):
                 inferenceConfig={"maxTokens": MAX_OUTPUT_TOKENS},
             )
 
-            answer = "".join(
-                block.get("text", "")
-                for block in response["output"]["message"]["content"]
-            )
-
         else:
             response = client.responses.create(
                 model=MODEL,
@@ -813,26 +903,51 @@ def call_tutor(*, cid, instructions, input_value, request_kind):
                 store=False,
             )
 
+        record_usage(
+            response,
+            cid,
+            request_kind,
+            request_id,
+        )
+
+        if PROVIDER == "bedrock":
+            answer = "".join(
+                block.get("text", "")
+                for block in response["output"]["message"]["content"]
+            )
+        else:
             answer = response.output_text
+
+        return answer, None
+
     except Exception as exc:
-        # Keep the student-facing message generic, but log the real exception for diagnosis.
-        import traceback
+        try:
+            usage_storage.mark_uncertain(request_id)
+        except Exception as accounting_exc:
+            print(
+                f"ANNA_ACCOUNTING_ERROR "
+                f"type={type(accounting_exc).__name__}",
+                flush=True,
+            )
+
         print(
-            f"TOPOLOGY_PEER_OPENAI_ERROR kind={request_kind} "
-            f"type={type(exc).__name__} code={openai_error_code(exc)} "
-            f"message={exc!s}",
+            f"ANNA_MODEL_ERROR "
+            f"kind={request_kind} "
+            f"type={type(exc).__name__}",
             flush=True,
         )
-        traceback.print_exc()
+
         if PROVIDER == "openai" and openai_error_code(exc):
             return None, (
-                f"{APP_NAME} is temporarily unavailable because the API usage allowance "
-                "has been exhausted. Your conversation is saved; please try again after the "
-                "instructor restores the allowance."
+                f"{APP_NAME} is temporarily unavailable because "
+                "the API usage allowance has been exhausted. "
+                "Please contact the instructor."
             )
-        return None, f"{APP_NAME} could not complete that request. Please try again."
-    record_usage(response, cid, request_kind)
-    return answer, None
+
+        return None, (
+            f"{APP_NAME} could not complete that request. "
+            "Please try again."
+        )
 
 def submit_student_message(cid, conv, user_text):
     """Validate, send, and persist one student turn without leaving partial state."""
