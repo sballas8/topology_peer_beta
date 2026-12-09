@@ -887,9 +887,29 @@ def render_course_knowledge(course_dir, is_instructor):
     for week in range(1, 16):
         documents[f"Week {week}"] = f"week_{week:02d}.txt"
 
+    def document_is_dirty(filename):
+        state = st.session_state.get(
+            f"knowledge_editor_{filename}"
+        )
+
+        if state is None:
+            return False
+
+        return (
+            state["text"].encode("utf-8")
+            != (state["original"] or b"")
+        )
+
+    def document_label(title):
+        if document_is_dirty(documents[title]):
+            return f"{title} *"
+
+        return title
+
     selected = st.selectbox(
         "Select knowledge document",
         list(documents),
+        format_func=document_label,
         key="knowledge_document_selector",
     )
 
@@ -916,12 +936,16 @@ def render_course_knowledge(course_dir, is_instructor):
         st.caption("Included in ANNA's active course knowledge.")
     else:
         st.caption("Future material — not yet supplied to ANNA.")
-
+    
+    def update_knowledge_draft():
+        editor["text"] = st.session_state[f"{prefix}_text"]
+    
     editor["text"] = st.text_area(
         "Mathematical course knowledge",
         value=editor["text"],
         height=500,
         key=f"{prefix}_text",
+        on_change=update_knowledge_draft,
         help=(
             "Include definitions, theorems, notation, "
             "mathematical conventions, and course-specific "
@@ -945,48 +969,129 @@ def render_course_knowledge(course_dir, is_instructor):
     with st.expander("Formatted document preview"):
         st.markdown(editor["text"])
 
-    save_col, discard_col = st.columns(2)
+    # Identify all documents with unsaved changes.
+    dirty_documents = [
+        (title, name)
+        for title, name in documents.items()
+        if document_is_dirty(name)
+    ]
+
+    if dirty_documents:
+        count = len(dirty_documents)
+
+        st.warning(
+            f"{count} knowledge document(s) "
+            "have unsaved changes."
+        )
+
+        st.caption(
+            ", ".join(
+                title for title, name in dirty_documents
+            )
+        )
+    else:
+        st.caption("All knowledge documents are saved.")
+
+    def save_knowledge_documents(targets):
+        if not is_instructor():
+            st.stop()
+
+        # Check every target for external changes
+        # before writing any files.
+        try:
+            for title, name in targets:
+                target_path = knowledge_dir / name
+                target_editor = st.session_state[
+                    f"knowledge_editor_{name}"
+                ]
+
+                disk_content = (
+                    target_path.read_bytes()
+                    if target_path.exists()
+                    else None
+                )
+
+                if disk_content != target_editor["original"]:
+                    st.error(
+                        f"{title} has changed on disk. "
+                        "Discard its unsaved changes and "
+                        "reload before saving."
+                    )
+                    return
+
+        except OSError as exc:
+            st.error(f"Unable to check knowledge files: {exc}")
+            return
+
+        # Save each modified document.
+        saved_count = 0
+
+        try:
+            for title, name in targets:
+                target_path = knowledge_dir / name
+                target_editor = st.session_state[
+                    f"knowledge_editor_{name}"
+                ]
+
+                save_text(
+                    target_path,
+                    target_editor["text"],
+                )
+
+                target_editor["original"] = (
+                    target_path.read_bytes()
+                )
+
+                saved_count += 1
+
+        except OSError as exc:
+            st.error(
+                f"Saved {saved_count} of {len(targets)} "
+                f"documents before encountering an error: {exc}"
+            )
+            return
+
+        st.session_state["knowledge_saved"] = saved_count
+        st.rerun()
+
+    save_col, save_all_col = st.columns(2)
 
     with save_col:
         if st.button(
-            "Save knowledge",
-            type="primary",
+            "Save current document",
             disabled=not changed,
             key=f"{prefix}_save",
         ):
-            if not is_instructor():
-                st.stop()
-
-            disk_content = (
-                path.read_bytes() if path.exists() else None
+            save_knowledge_documents(
+                [(selected, filename)]
             )
 
-            if disk_content != editor["original"]:
-                st.error(
-                    "The document has changed on disk. "
-                    "Discard your edits and reload."
-                )
-            else:
-                try:
-                    save_text(path, editor["text"])
-                    editor["original"] = path.read_bytes()
-                    st.session_state["knowledge_saved"] = True
-                    st.rerun()
-
-                except OSError as exc:
-                    st.error(f"Unable to save knowledge: {exc}")
-
-    with discard_col:
+    with save_all_col:
         if st.button(
-            "Discard unsaved changes",
-            disabled=not changed,
-            key=f"{prefix}_discard",
+            "Save all knowledge changes",
+            type="primary",
+            disabled=not dirty_documents,
+            key="knowledge_save_all",
         ):
-            del st.session_state[editor_key]
-            st.rerun()
+            save_knowledge_documents(dirty_documents)
 
-    if st.session_state.pop("knowledge_saved", False):
-        st.success("Course knowledge saved successfully.")
+    if st.button(
+        "Discard current changes",
+        disabled=not changed,
+        key=f"{prefix}_discard",
+    ):
+        del st.session_state[editor_key]
+        st.rerun()
+
+    saved_count = st.session_state.pop(
+        "knowledge_saved", 0
+    )
+
+    if saved_count:
+        st.success(
+            f"Successfully saved {saved_count} "
+            "knowledge document(s)."
+        )
 
     st.divider()
 
